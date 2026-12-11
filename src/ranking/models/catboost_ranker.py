@@ -1,3 +1,5 @@
+"""Feature sets and shared training path for individual models and ensembles."""
+
 import pandas as pd
 from catboost import CatBoostRanker, Pool
 
@@ -6,6 +8,7 @@ from ranking.features.context import gram_context_features, word_context_feature
 from ranking.features.relevance import relevance_features
 from ranking.features.search import search_features
 from ranking.features.text import text_features
+from ranking.models.objectives import RankerConfig, training_labels
 
 
 _ALL = (search_features, text_features)
@@ -54,31 +57,43 @@ def build_features(frame: pd.DataFrame, feature_set: str = "base") -> pd.DataFra
     return pd.concat(blocks, axis=1)
 
 
-def fit_ranker(
-    train: pd.DataFrame, feature_set: str = "base", *, seed: int = 42
-) -> CatBoostRanker:
-    """Keep whole searches with at least one pair of different relevance."""
+def training_rows(train: pd.DataFrame) -> pd.DataFrame:
+    """Keep the original comparison pool fixed for all target encodings."""
     targets = train.groupby("search_id", sort=False)["target"]
     informative = targets.transform("max").ne(targets.transform("min"))
     grouped = train.loc[informative].sort_values("search_id", kind="stable")
     if grouped.empty:
         raise ValueError("No searches with different relevance labels")
+    return grouped
 
+
+def fit_prepared(
+    grouped: pd.DataFrame,
+    features: pd.DataFrame,
+    config: RankerConfig,
+    *,
+    verbose: int | bool = False,
+) -> CatBoostRanker:
+    """Fit on features built in the same order as the contiguous search groups."""
+    if not features.index.equals(grouped.index):
+        raise ValueError("Feature rows and training labels are misaligned")
     pool = Pool(
-        data=build_features(grouped, feature_set),
-        label=grouped["target"],
+        data=features,
+        label=training_labels(grouped, config.target),
         group_id=pd.factorize(grouped["search_id"])[0],
         cat_features=CATEGORICAL_FEATURES,
     )
-    model = CatBoostRanker(
-        loss_function="YetiRank:mode=NDCG;top=10;dcg_type=Base;dcg_denominator=LogPosition",
-        iterations=200,
-        depth=6,
-        learning_rate=0.06,
-        random_seed=seed,
-        thread_count=8,
-        allow_writing_files=False,
-        verbose=50,
-    )
+    model = CatBoostRanker(**config.parameters(), verbose=verbose)
     model.fit(pool)
     return model
+
+
+def fit_ranker(
+    train: pd.DataFrame,
+    feature_set: str = "base",
+    *,
+    seed: int = 42,
+) -> CatBoostRanker:
+    """Train the original YetiRank baseline."""
+    grouped = training_rows(train)
+    return fit_prepared(grouped, build_features(grouped, feature_set), RankerConfig(seed=seed))

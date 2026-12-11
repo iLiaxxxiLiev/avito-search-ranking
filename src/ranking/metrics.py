@@ -35,6 +35,11 @@ def _dcg_at_10(data: pd.DataFrame, order: str) -> pd.Series:
     return gains.groupby(ranked.loc[top, "search_id"], sort=False).sum()
 
 
+def ideal_dcg_at_10(frame: pd.DataFrame) -> pd.Series:
+    """Return one ideal DCG per search in a validated, labeled table."""
+    return _dcg_at_10(frame, "target")
+
+
 def ndcg_at_10(frame: pd.DataFrame) -> float:
     """Evaluate one finite score per (search_id, item_id) in a labeled table."""
     scores = pd.to_numeric(frame["score"], errors="raise").to_numpy(dtype=float)
@@ -44,7 +49,7 @@ def ndcg_at_10(frame: pd.DataFrame) -> float:
     data = _candidates(frame)
     data["score"] = scores[data.index]
     actual = _dcg_at_10(data, "score")
-    ideal = _dcg_at_10(data, "target")
+    ideal = ideal_dcg_at_10(data)
     return float((actual / ideal).mean())
 
 
@@ -55,5 +60,5 @@ def expected_random_ndcg_at_10(frame: pd.DataFrame) -> float:
     lengths = groups.size().clip(upper=len(DISCOUNTS))
     # Each position has the group's mean relevance in expectation.
     expected = groups.mean() * DISCOUNTS.cumsum()[lengths.to_numpy() - 1]
-    ideal = _dcg_at_10(data, "target")
+    ideal = ideal_dcg_at_10(data)
     return float((expected / ideal).mean())
