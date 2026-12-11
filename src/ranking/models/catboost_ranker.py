@@ -1,17 +1,25 @@
-"""Train a search ranker with a reproducible choice of feature blocks."""
-
 import pandas as pd
 from catboost import CatBoostRanker, Pool
 
+from ranking.features.affinity import affinity_features
+from ranking.features.context import gram_context_features, word_context_features
+from ranking.features.relevance import relevance_features
 from ranking.features.search import search_features
 from ranking.features.text import text_features
 
 
+_ALL = (search_features, text_features)
+_ENRICHED = (*_ALL, relevance_features, word_context_features, gram_context_features)
 FEATURE_SETS = {
     "base": (),
     "relative": (search_features,),
     "text": (text_features,),
-    "all": (search_features, text_features),
+    "all": _ALL,
+    "context": (*_ALL, word_context_features),
+    "enriched": _ENRICHED,
+    "enriched-no-history": _ENRICHED,
+    "enriched-no-recency": _ENRICHED,
+    "personalized": (*_ENRICHED, affinity_features),
 }
 CATEGORICAL_FEATURES = ["category", "location_id"]
 NUMERIC_FEATURES = [
@@ -35,13 +43,20 @@ def build_features(frame: pd.DataFrame, feature_set: str = "base") -> pd.DataFra
     """Use the same feature order at training and prediction time."""
     if feature_set not in FEATURE_SETS:
         raise ValueError(f"Unknown feature set: {feature_set!r}")
-    numeric = frame[NUMERIC_FEATURES].astype("float32")
+    columns = NUMERIC_FEATURES
+    if feature_set == "enriched-no-history":
+        columns = ["pctr", "price", "item_age_days"]
+    elif feature_set == "enriched-no-recency":
+        columns = [name for name in columns if not name.endswith("_hours_since_view")]
+    numeric = frame[columns].astype("float32")
     blocks = [numeric, frame[CATEGORICAL_FEATURES]]
     blocks.extend(builder(frame) for builder in FEATURE_SETS[feature_set])
     return pd.concat(blocks, axis=1)
 
 
-def fit_ranker(train: pd.DataFrame, feature_set: str = "base") -> CatBoostRanker:
+def fit_ranker(
+    train: pd.DataFrame, feature_set: str = "base", *, seed: int = 42
+) -> CatBoostRanker:
     """Keep whole searches with at least one pair of different relevance."""
     targets = train.groupby("search_id", sort=False)["target"]
     informative = targets.transform("max").ne(targets.transform("min"))
@@ -60,7 +75,7 @@ def fit_ranker(train: pd.DataFrame, feature_set: str = "base") -> CatBoostRanker
         iterations=200,
         depth=6,
         learning_rate=0.06,
-        random_seed=42,
+        random_seed=seed,
         thread_count=8,
         allow_writing_files=False,
         verbose=50,

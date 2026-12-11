@@ -1,5 +1,3 @@
-"""Lexical matching of search queries and ad titles."""
-
 import re
 from functools import lru_cache
 
@@ -10,12 +8,12 @@ TOKEN = re.compile(r"[^\W_]+")
 
 
 @lru_cache(maxsize=16384)
-def _tokens(text: str) -> frozenset[str]:
+def tokenize(text: str) -> frozenset[str]:
     return frozenset(TOKEN.findall(text.casefold().replace("ё", "е")))
 
 
 def _match(query: str, title: str) -> tuple[float, ...]:
-    q, t = _tokens(query), _tokens(title)
+    q, t = tokenize(query), tokenize(title)
     common = len(q & t)
     numbers = {word for word in q if word.isdigit()}
     prefixes = {word[:4] for word in t}
