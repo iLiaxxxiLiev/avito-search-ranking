@@ -1,9 +1,18 @@
-"""First search ranker using the supplied tabular features."""
+"""Train a search ranker with a reproducible choice of feature blocks."""
 
 import pandas as pd
 from catboost import CatBoostRanker, Pool
 
+from ranking.features.search import search_features
+from ranking.features.text import text_features
 
+
+FEATURE_SETS = {
+    "base": (),
+    "relative": (search_features,),
+    "text": (text_features,),
+    "all": (search_features, text_features),
+}
 CATEGORICAL_FEATURES = ["category", "location_id"]
 NUMERIC_FEATURES = [
     "pctr",
@@ -22,13 +31,17 @@ NUMERIC_FEATURES = [
 ]
 
 
-def build_features(frame: pd.DataFrame) -> pd.DataFrame:
-    """Keep category codes as integers and represent missing numbers as NaN."""
+def build_features(frame: pd.DataFrame, feature_set: str = "base") -> pd.DataFrame:
+    """Use the same feature order at training and prediction time."""
+    if feature_set not in FEATURE_SETS:
+        raise ValueError(f"Unknown feature set: {feature_set!r}")
     numeric = frame[NUMERIC_FEATURES].astype("float32")
-    return pd.concat([numeric, frame[CATEGORICAL_FEATURES]], axis=1)
+    blocks = [numeric, frame[CATEGORICAL_FEATURES]]
+    blocks.extend(builder(frame) for builder in FEATURE_SETS[feature_set])
+    return pd.concat(blocks, axis=1)
 
 
-def fit_ranker(train: pd.DataFrame) -> CatBoostRanker:
+def fit_ranker(train: pd.DataFrame, feature_set: str = "base") -> CatBoostRanker:
     """Keep whole searches with at least one pair of different relevance."""
     targets = train.groupby("search_id", sort=False)["target"]
     informative = targets.transform("max").ne(targets.transform("min"))
@@ -37,7 +50,7 @@ def fit_ranker(train: pd.DataFrame) -> CatBoostRanker:
         raise ValueError("No searches with different relevance labels")
 
     pool = Pool(
-        data=build_features(grouped),
+        data=build_features(grouped, feature_set),
         label=grouped["target"],
         group_id=pd.factorize(grouped["search_id"])[0],
         cat_features=CATEGORICAL_FEATURES,

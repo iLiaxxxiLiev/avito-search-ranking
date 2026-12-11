@@ -1,9 +1,13 @@
+"""Compare a feature set with pctr on the development validation day."""
+
+import argparse
+
 import pandas as pd
 
 from ranking.baseline import VALIDATION_DAY
 from ranking.data import PAIR_COLUMNS, load_impressions
 from ranking.metrics import ndcg_at_10
-from ranking.models.catboost_ranker import build_features, fit_ranker
+from ranking.models.catboost_ranker import FEATURE_SETS, build_features, fit_ranker
 
 
 def temporal_split(
@@ -20,13 +24,19 @@ def temporal_split(
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--features", choices=FEATURE_SETS, default="base")
+    args = parser.parse_args()
+
     train, validation = temporal_split(load_impressions("train"), VALIDATION_DAY)
-    model = fit_ranker(train)
-    predictions = model.predict(build_features(validation))
+    model = fit_ranker(train, args.features)
+    features = build_features(validation, args.features)
+    predictions = model.predict(features)
 
     candidates = validation[PAIR_COLUMNS + ["target"]]
     baseline = ndcg_at_10(candidates.assign(score=validation["pctr"]))
     score = ndcg_at_10(candidates.assign(score=predictions))
+    print(f"Feature set: {args.features} ({features.shape[1]} features)")
     print(f"Validation day: {VALIDATION_DAY}")
     print(f"pctr NDCG@10:           {baseline:.8f}")
     print(f"CatBoostRanker NDCG@10: {score:.8f}")
